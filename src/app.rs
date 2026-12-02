@@ -22,25 +22,28 @@ pub struct App {
     songs: Vec<String>,
     index: usize,
     tab: Tab,
+    search_string: String,
 }
 
 impl App {
     pub fn new(_cc: &eframe::CreationContext<'_>, sender: Sender<Packet>, receiver: Receiver<StatusPacket>, songs: Vec<String>) -> Self {
+        sender.send(Packet::Volume(adjust_volume(0.2))).unwrap();
         return Self {
             sender,
             receiver,
-            volume: 1.0,
+            volume: 0.2,
             looping: false,
             paused: true,
             songs,
             index: 0,
             tab: Tab::Controls,
+            search_string: "".to_owned(),
         };
     }
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut empty = false;
         while !empty {
             match self.receiver.try_recv() {
@@ -74,7 +77,7 @@ impl eframe::App for App {
 
         let mut tab_changed = false;
 
-        egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
+        egui::Panel::top("top_panel").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 if ui.button("Controls").clicked() {
                     self.tab = Tab::Controls;
@@ -84,12 +87,12 @@ impl eframe::App for App {
                     self.tab = Tab::Songs;
                     tab_changed = true;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(&self.songs[self.index]).selectable(false).truncate().show_tooltip_when_elided(true));
                 });
             });
         });
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             match self.tab {
                 Tab::Controls => {
                     let size = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
@@ -118,25 +121,28 @@ impl eframe::App for App {
                     });
                     ui.spacing_mut().slider_width = ui.available_width();
                     if ui.add(egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false)).changed() {
-                        self.sender.send(Packet::Volume(self.volume.powi(2) * 1.5)).unwrap();
+                        self.sender.send(Packet::Volume(adjust_volume(self.volume))).unwrap();
                     }
                 }
                 Tab::Songs => {
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        ui.text_edit_singleline(&mut self.search_string);
                         egui::Grid::new("songs").show(ui, |ui| {
                             for (i, song) in self.songs.iter().enumerate() {
-                                if i == self.index {
-                                    let response = ui.add(Label::new(RichText::new(song).strong()).selectable(false));
-                                    if tab_changed {
-                                        response.scroll_to_me(Some(egui::Align::Min));
+                                if self.search_string.len() == 0 || song.to_lowercase().starts_with(&self.search_string.to_lowercase()) {
+                                    if i == self.index {
+                                        let response = ui.add(Label::new(RichText::new(song).strong()).selectable(false));
+                                        if tab_changed {
+                                            response.scroll_to_me(Some(egui::Align::Min));
+                                        }
+                                    } else {
+                                        if ui.add(Label::new(song).sense(Sense::click()).selectable(false)).clicked() {
+                                            self.sender.send(Packet::Play(i)).unwrap();
+                                            self.index = i;
+                                        }
                                     }
-                                } else {
-                                    if ui.add(Label::new(song).sense(Sense::click()).selectable(false)).clicked() {
-                                        self.sender.send(Packet::Play(i)).unwrap();
-                                        self.index = i;
-                                    }
+                                    ui.end_row();
                                 }
-                                ui.end_row();
                             }
                         });
                     });
@@ -148,10 +154,14 @@ impl eframe::App for App {
 
 pub fn main(sender: Sender<Packet>, receiver: Receiver<StatusPacket>, songs: Vec<String>) -> eframe::Result<()> {
     let mut native_options = eframe::NativeOptions::default();
-    native_options.viewport.inner_size = Some(Vec2::new(275., 98.));
+    native_options.viewport.inner_size = Some(Vec2::new(275., 104.));
     eframe::run_native(
         "Music Player",
         native_options,
         Box::new(|cc| Ok(Box::new(App::new(cc, sender, receiver, songs)))),
     )
+}
+
+fn adjust_volume(volume: f32) -> f32 {
+    volume.powi(2) * 1.5
 }
